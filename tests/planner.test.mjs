@@ -1,0 +1,85 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import vm from 'node:vm';
+
+const html = readFileSync(new URL('../src/index.html', import.meta.url), 'utf8');
+const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
+const model = script.slice(0, script.indexOf("$('#settings-form').addEventListener"));
+assert.ok(model.length > 1000, 'Locate the model before UI event bindings');
+
+function run(source) {
+  const context = vm.createContext({ structuredClone, localStorage: { getItem: () => null } });
+  vm.runInContext(model, context);
+  return vm.runInContext(source, context);
+}
+
+test('the complete application has valid JavaScript', () => {
+  assert.doesNotThrow(() => new vm.Script(script));
+});
+
+test('daily home limits hold for all budgets and weekly game combinations', () => {
+  assert.equal(run(`(() => {
+    const start = new Date(2026, 10, 30);
+    for (const budget of [8, 15, 25]) {
+      state.settings.budget = budget;
+      for (let mask = 0; mask < 128; mask++) {
+        state.settings.games = Array.from({length: 7}, (_, day) => ({day, time:'20:00', duration:150})).filter(g => mask & (1 << g.day));
+        if (buildWeek(start).some(p => homeMinutes(p) > budget)) return false;
+      }
+    }
+    return true;
+  })()`), true);
+});
+
+test('strength respects the 48-hour game window and adjacent weeks', () => {
+  assert.equal(run(`(() => {
+    const start = new Date(2026, 10, 30);
+    for (let mask = 0; mask < 128; mask++) {
+      state.settings.games = Array.from({length: 7}, (_, day) => ({day, time:'20:00', duration:150})).filter(g => mask & (1 << g.day));
+      const events = gameEvents(start, 21);
+      const strength = [0, 7, 14].flatMap(n => buildWeek(plusDays(start, n))).filter(p => p.kind === 'strength').map(p => at(p.date, '12:30'));
+      for (let i = 0; i < strength.length; i++) {
+        const time = strength[i];
+        if (i && (time-strength[i-1])/36e5 < 48) return false;
+        if (events.some(g => time < g.start ? (g.start-time)/36e5 < 48 : (time-g.end)/36e5 < 48)) return false;
+      }
+    }
+    return true;
+  })()`), true);
+});
+
+test('pain stops all activity; fatigue excludes main work and court', () => {
+  assert.equal(run(`(() => {
+    const date = new Date(2026, 11, 2);
+    state.readiness[dateKey(date)] = 'pain';
+    if (planFor(date).blocks.length !== 0) return false;
+    state.readiness[dateKey(date)] = 'tired';
+    return planFor(date).blocks.every(b => b.id !== 'main' && b.id !== 'court');
+  })()`), true);
+});
+
+test('plans contain no unavailable equipment and jumps require opt-in', () => {
+  assert.equal(run(`(() => {
+    state.settings.games = [];
+    state.settings.jumps = false;
+    const start = new Date(2026, 10, 30);
+    for (let mask = 0; mask < 8; mask++) {
+      state.settings.mat = !!(mask & 1);
+      state.settings.band = !!(mask & 2);
+      state.settings.ball = !!(mask & 4);
+      const ids = buildWeek(start).flatMap(p => p.blocks.flatMap(b => b.ids));
+      if (ids.some(id => !available(byId[id]) || id === 'landing')) return false;
+    }
+    return true;
+  })()`), true);
+});
+
+test('progress keys distinguish repeated exercises in a block', () => {
+  assert.equal(run(`(() => {
+    const p = planFor(new Date(2026, 11, 2));
+    const b = p.blocks.find(b => b.id === 'warmup');
+    const keys = b.ids.map((_, i) => exerciseKey(p, b, i));
+    return new Set(keys).size === keys.length;
+  })()`), true);
+});
