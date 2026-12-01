@@ -42,3 +42,25 @@ npm run preview
 ## Данные
 
 Личные данные не отправляются на сервер. В приложении нет аналитики. Данные одного браузера не синхронизируются с другими. Экспорт JSON доступен в разделе «Прогресс»; импорт пока не реализован.
+
+## Codex в GitHub Actions
+
+Интеграция использует официальный [openai/codex-action](https://github.com/openai/codex-action) и схему запуска, аналогичную Claude Code в `alexbaumgertner/my-news-tg-bot`.
+
+Один раз настройте:
+
+1. Добавьте **OPENAI_API_KEY** в **Settings → Secrets and variables → Actions → New repository secret**. Это ключ OpenAI API с отдельным API-биллингом; подписка ChatGPT его не заменяет. Не публикуйте ключ в issue или коммитах.
+2. В **Settings → Actions → General → Workflow permissions** разрешите **Allow GitHub Actions to create and approve pull requests**, если настройка выключена. Workflow создаёт PR; автоматическое одобрение и merge не выполняются.
+
+Запуск доступен только владельцу репозитория:
+
+- Добавьте к открытой задаче метку **codex**.
+- Или напишите **@codex** с инструкцией в комментарии к задаче.
+- Или откройте **Actions → Codex agent → Run workflow** и задайте номер issue.
+- Для доработки уже созданного этим workflow PR напишите **@codex** в его обычном обсуждении. Inline review comments и reviews пока не являются триггерами. Изменения чужих веток и fork PR не выполняются.
+
+Codex работает с записью в checkout и ограниченным доступом к сети. Playwright 1.65.1 и Chromium устанавливаются заранее для браузерных проверок. Публикация идёт в отдельном job на новом runner: patch проверяется, изменения в `.github/`, agent guidance, symlinks и исполняемых файлах отклоняются. Результат — ветка **codex/issue-N** и PR для ревью. Успешные проверки и human review нужны до merge; Pages обновляется после push в `main`.
+
+При отсутствии ключа workflow оставит комментарий с точными шагами и завершится до вызова модели. После добавления ключа повторите комментарий с упоминанием Codex или перезапустите workflow. Параллельные запуски для одной задачи выполняются последовательно. Таймаут выполнения модели — 30 минут.
+
+Проверка самой интеграции: `node --test .github/tests/codex-agent.test.cjs`. Эти проверки запускаются в Actions при изменениях workflow или agent guidance. Сценарий mobile overflow описан в [issue #1](https://github.com/alexbaumgertner/volley-routine/issues/1).
