@@ -83,3 +83,46 @@ test('progress keys distinguish repeated exercises in a block', () => {
     return new Set(keys).size === keys.length;
   })()`), true);
 });
+
+test('recovery stretches skip affected zones without changing remaining completion keys', () => {
+  assert.equal(run(`(() => {
+    const date = new Date(2026, 11, 2), key = dateKey(date), p = {key};
+    const original = makeBlocks('recovery', null, date, 'tired').find(b => b.id === 'recovery');
+    state.coolZones = {[key]:{tired:['calf']}};
+    const adapted = makeBlocks('recovery', null, date, 'tired').find(b => b.id === 'recovery');
+    const originalKeys = Object.fromEntries(original.ids.map((id,i)=>[id,exerciseKey(p,original,i)]));
+    const stable = adapted.ids.filter(id=>originalKeys[id]).every(id=>exerciseKey(p,adapted,adapted.ids.indexOf(id))===originalKeys[id]);
+    delete state.coolZones;
+    return !adapted.ids.includes('stretchcalf') && stable;
+  })()`), true);
+});
+
+test('cool-downs fit their optional windows and keep stable keys across games and adaptations', () => {
+  assert.equal(run(`(() => {
+    const date = new Date(2026, 11, 2);
+    const key = dateKey(date);
+    state.settings.games = [{day:2,time:'10:00',duration:90},{day:2,time:'20:00',duration:90}];
+    for (const mat of [true,false]) {
+      state.settings.mat = mat;
+      const p = planFor(date);
+      const blocks = [...p.blocks,...optionalBlocks(p)];
+      const keys = blocks.flatMap(b=>b.ids.map((id,i)=>exerciseKey(p,b,i)));
+      if (new Set(keys).size !== keys.length) return false;
+      const game = coolDown(p,p.games[0]), home = coolDown(p);
+      if (game.minutes < 5 || game.minutes > 8 || home.minutes < 2 || home.minutes > 4) return false;
+      if ([...game.ids,...home.ids].some(id=>!available(byId[id]))) return false;
+      for (const ready of ['pain','tired']) {
+        if (coolDown({...p,ready},p.games[0]).ids.join() !== 'cool-breath') return false;
+        state.coolZones = {[key]:{[ready]:['calf','shoulder']}};
+        for (const original of [game,home]) {
+          const adapted = coolDown({...p,ready},original===game?p.games[0]:null);
+          if (!adapted.ids.length || adapted.ids.some(id=>byId[id].z.some(z=>['calf','shoulder'].includes(z)))) return false;
+          if (adapted.ids.some((id,i)=>original.ids.includes(id) &&
+              exerciseKey(p,adapted,i)!==exerciseKey(p,original,original.ids.indexOf(id)))) return false;
+        }
+      }
+      delete state.coolZones;
+    }
+    return true;
+  })()`), true);
+});

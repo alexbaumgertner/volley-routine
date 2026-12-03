@@ -1,21 +1,12 @@
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { chromium } from 'playwright';
 
 let browser;
-let server;
-let url;
+const url = new URL('../../dist/index.html', import.meta.url).href;
 
 before(async () => {
-  const html = await readFile(new URL('../../dist/index.html', import.meta.url));
-  server = createServer((request, response) => {
-    response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-    response.end(html);
-  });
-  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-  url = `http://127.0.0.1:${server.address().port}`;
   browser = await chromium.launch({
     ...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH
       ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH }
@@ -25,7 +16,6 @@ before(async () => {
 
 after(async () => {
   await browser?.close();
-  if (server) await new Promise(resolve => server.close(resolve));
 });
 
 async function assertLayout(page, width, label) {
@@ -59,8 +49,9 @@ async function increaseText(page, factor) {
   await page.evaluate(factor => {
     const elements = [...document.querySelectorAll('body *')]
       .filter(e => e instanceof HTMLElement && e.childNodes.length && [...e.childNodes].some(n => n.nodeType === Node.TEXT_NODE && n.textContent.trim()));
-    const sizes = elements.map(e => parseFloat(getComputedStyle(e).fontSize));
-    elements.forEach((e, i) => { e.style.fontSize = `${sizes[i] * factor}px`; });
+    const fresh = elements.filter(e => !e.dataset.textScaled);
+    const sizes = fresh.map(e => parseFloat(getComputedStyle(e).fontSize));
+    fresh.forEach((e, i) => { e.style.fontSize = `${sizes[i] * factor}px`; e.dataset.textScaled = 'true'; });
   }, factor);
 }
 
@@ -86,6 +77,16 @@ for (const { width, scale } of cases) {
         await page.locator(`.nav [data-view="${view}"]`).click();
         if (scale > 1) await increaseText(page, scale);
         await assertLayout(page, width, view);
+        if (view === 'game') {
+          await page.locator('#game-content [data-start^="cool-game-"]').click();
+          if (scale > 1) await increaseText(page, scale);
+          await assertLayout(page, width, 'cool-down timer');
+          await page.locator('[data-action="coach-detail"]').click();
+          if (scale > 1) await increaseText(page, scale);
+          await assertLayout(page, width, 'stretch details');
+          await page.locator('#exercise-dialog .dialog-head [data-close]').click();
+          await page.locator('#coach-dialog [data-close]').click();
+        }
         if (view === 'today' && scale === 1) {
           for (let day = 0; day < 7; day++) {
             await page.locator('.day').nth(day).click();
@@ -120,3 +121,48 @@ for (const { width, scale } of cases) {
     }
   });
 }
+
+test('calendar cool-down adapts to pain and game timer exports a persisted completion', async () => {
+  const context = await browser.newContext({ viewport: {width: 390, height: 844} });
+  try {
+    const page = await context.newPage();
+    await page.goto(url);
+    await page.locator('.day').nth(2).click();
+    await page.locator('[data-ready="pain"]').click();
+    await page.locator('#cool-zones summary').click();
+    await page.locator('[data-cool-zone="calf"]').check();
+    assert.equal(await page.locator('#blocks [data-highlight="stretchcalf"]').count(), 0);
+    assert.ok(await page.locator('#blocks [data-highlight="cool-shoulder"]').isVisible());
+    await assertLayout(page, 390, 'affected-zone controls');
+
+    await page.locator('.nav [data-view="game"]').click();
+    await page.locator('#game-selector').selectOption({index: 0});
+    const block = page.locator('#game-content .block');
+    const first = block.locator('[data-check]').first();
+    const key = await first.getAttribute('data-check');
+    assert.match(key, /\|cool-game-20:00\|0\|cool-quad$/);
+    await page.clock.install();
+    await block.locator('[data-start]').click();
+    await page.locator('[data-action="coach-toggle"]').click();
+    await page.clock.fastForward(30000);
+    assert.equal(await page.locator('#coach-time').textContent(), '0:00');
+    await page.locator('[data-action="coach-next"]').click();
+    assert.match(await page.locator('.coach-dose').textContent(), /Левая/);
+    assert.equal(await page.locator('#coach-time').textContent(), '0:30');
+    await page.locator('[data-action="coach-next"]').click();
+    await page.locator('#coach-dialog [data-close]').click();
+
+    await page.reload();
+    await page.locator('.nav [data-view="game"]').click();
+    await page.locator('#game-selector').selectOption({index: 0});
+    assert.ok(await block.locator('[data-check]').first().isChecked());
+    await page.locator('.nav [data-view="progress"]').click();
+    const downloadPromise = page.waitForEvent('download');
+    await page.locator('[data-action="export"]').click();
+    const download = await downloadPromise;
+    const exported = JSON.parse(await readFile(await download.path(), 'utf8'));
+    assert.equal(exported.done[key], true);
+  } finally {
+    await context.close();
+  }
+});
