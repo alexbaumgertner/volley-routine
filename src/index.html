@@ -367,10 +367,14 @@ function ballIds(){return {all:['pass','set','serve'],receive:['pass','pass','se
 function makeBlocks(kind,focus,d,ready){
  if(kind==='pain')return[];
  const budget=state.settings.budget;
- function block(id,name,anchor,ids,limit,ic='sun',external=false){let sum=0;const chosen=[];for(const x of ids){const e=byId[x];if(available(e)&&sum+e.min<=limit){chosen.push(x);sum+=e.min}}return {id,name,anchor,ids:chosen,minutes:sum,icon:ic,external}}
+ function block(id,name,anchor,ids,limit,ic='sun',external=false,keyIndices){let sum=0;const chosen=[],chosenKeys=[];for(let i=0;i<ids.length;i++){const x=ids[i],e=byId[x];if(available(e)&&sum+e.min<=limit){chosen.push(x);if(keyIndices)chosenKeys.push(keyIndices[i]);sum+=e.min}}return {id,name,anchor,ids:chosen,minutes:sum,icon:ic,external,...(keyIndices?{keyIndices:chosenKeys}:{})}}
  const morning=block('morning','Утренняя активация','После пробуждения · мягко, без усталости',['walk','bridge','ankle','wall'],budget===8?3:5);
  if(kind==='game')return [morning,block('desk','Короткая пауза','После работы за столом',['thoracic','wrist'],2,'leaf'),block('warmup','Разминка в зале','За 15–20 минут до начала · нарастающий темп',['walk','walk','walk','ankle','rotation','wall','shuffle','block','wrist'],12,'ball',true)];
- if(kind==='recovery')return [block('morning','Мягкое начало дня','После пробуждения · только если комфортно',['walk','ankle','thoracic'],3),block('recovery','Вернуть лёгкость','После работы · без силовой нагрузки',['breathe','stretchcalf','stretchhip','wrist'],ready==='tired'?3:4,'leaf')];
+ if(kind==='recovery'){
+  const ids=['breathe','stretchcalf','stretchhip','wrist'],affected=state.coolZones?.[dateKey(d)]?.[ready]||[];
+  const remaining=ids.map((id,index)=>({id,index})).filter(({id})=>!byId[id].z.some(zone=>affected.includes(zone)));
+  return [block('morning','Мягкое начало дня','После пробуждения · только если комфортно',['walk','ankle','thoracic'],3),block('recovery','Вернуть лёгкость','После работы · без силовой нагрузки',remaining.map(item=>item.id),ready==='tired'?3:4,'leaf',false,remaining.map(item=>item.index))];
+ }
  const desk=block('desk','Пауза для плеч и спины','После одного из рабочих созвонов',['thoracic','wrist'],2,'leaf');
  const remaining=budget-morning.minutes-desk.minutes;
  let main=kind==='strength'?(focus==='lower'?['walk','squat','hinge','calf','deadbug','balance']:['walk','row','rotation','push','deadbug','balance']):kind==='prep'?['walk',skillId(),'wall','balance']:['walk',skillId(),'balance','wall','deadbug'];
@@ -381,7 +385,7 @@ function makeBlocks(kind,focus,d,ready){
 function planFor(d){return buildWeek(monday(d)).find(p=>p.key===dateKey(d))}
 const kindNames={game:'Игра',recovery:'Восстановление',strength:'Сила и контроль',light:'Лёгкая практика',prep:'Перед игрой',pain:'Пауза'};
 function homeMinutes(p){return p.blocks.filter(b=>!b.external).reduce((s,b)=>s+b.minutes,0)}
-function exerciseKey(p,b,i){return `${p.key}|${b.id}|${b.cool?0:i}|${b.ids[i]}`}
+function exerciseKey(p,b,i){return `${p.key}|${b.id}|${b.keyIndices?.[i]??(b.cool?0:i)}|${b.ids[i]}`}
 function countDone(p){let all=0,done=0;for(const b of p.blocks)for(let i=0;i<b.ids.length;i++){all++;if(state.done[exerciseKey(p,b,i)])done++}return {all,done}}
 function getNextGame(){return gameEvents(today,21).find(g=>g.start>=new Date())}
 function renderWeek(){const end=plusDays(weekStart,6);$('#week-label').textContent=`${weekStart.getDate()} ${weekStart.getMonth()!==end.getMonth()?weekStart.toLocaleDateString('ru',{month:'short'}).replace('.',''):''} — ${fmtDate(end)}`;const plans=buildWeek(weekStart);$('#week').innerHTML=plans.map((p,i)=>{const c=countDone(p),load=p.kind==='game'?3:p.kind==='strength'?2:p.kind==='pain'?0:1;return `<button class="day ${p.key===dateKey(selected)?'selected':''}" data-date="${p.key}" aria-pressed="${p.key===dateKey(selected)}" aria-label="${FULL[i]}, ${fmtDate(p.date)}, ${kindNames[p.kind]}${p.games.length?', '+p.games.map(g=>g.time).join(', '):''}"><div class="daytop">${DAYS[i]}${p.key===dateKey(today)?'<span class="todaydot" title="Сегодня"></span>':''}</div><div class="num">${p.date.getDate()}</div><div class="daytype">${kindNames[p.kind]}</div><div class="daybottom"><span>${p.games.length?p.games[0].time:homeMinutes(p)+' мин'}${c.all&&c.all===c.done?' ✓':''}</span><span class="loadbars" aria-hidden="true">${[1,2,3].map(n=>`<i style="height:${n*3}px" class="${n<=load?'on':''}"></i>`).join('')}</span></div></button>`}).join('')}
@@ -480,4 +484,3 @@ if(!storageOK)toast('Сохранение в браузере недоступн
 </script>
 </body>
 </html>
-

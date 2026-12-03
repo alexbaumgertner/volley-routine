@@ -84,6 +84,19 @@ test('progress keys distinguish repeated exercises in a block', () => {
   })()`), true);
 });
 
+test('recovery stretches skip affected zones without changing remaining completion keys', () => {
+  assert.equal(run(`(() => {
+    const date = new Date(2026, 11, 2), key = dateKey(date), p = {key};
+    const original = makeBlocks('recovery', null, date, 'tired').find(b => b.id === 'recovery');
+    state.coolZones = {[key]:{tired:['calf']}};
+    const adapted = makeBlocks('recovery', null, date, 'tired').find(b => b.id === 'recovery');
+    const originalKeys = Object.fromEntries(original.ids.map((id,i)=>[id,exerciseKey(p,original,i)]));
+    const stable = adapted.ids.filter(id=>originalKeys[id]).every(id=>exerciseKey(p,adapted,adapted.ids.indexOf(id))===originalKeys[id]);
+    delete state.coolZones;
+    return !adapted.ids.includes('stretchcalf') && stable;
+  })()`), true);
+});
+
 test('cool-downs fit their optional windows and keep stable keys across games and adaptations', () => {
   assert.equal(run(`(() => {
     const date = new Date(2026, 11, 2);
