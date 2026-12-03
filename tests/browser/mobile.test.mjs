@@ -84,7 +84,7 @@ for (const { width, scale } of cases) {
           await page.locator('[data-action="coach-detail"]').click();
           if (scale > 1) await increaseText(page, scale);
           await assertLayout(page, width, 'stretch details');
-          await page.locator('#exercise-dialog [data-close]').click();
+          await page.locator('#exercise-dialog .dialog-head [data-close]').click();
           await page.locator('#coach-dialog [data-close]').click();
         }
         if (view === 'today' && scale === 1) {
